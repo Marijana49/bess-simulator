@@ -1,4 +1,5 @@
-"""Sign convention (everywhere in the project):
+"""Domain models of the data-center microgrid with a BESS.
+Sign convention (everywhere in the project):
     battery power   P_bat > 0  -> discharging (energy goes to the microgrid)
                     P_bat < 0  -> charging    (energy taken from the microgrid)
     grid power      P_grid > 0 -> import from the public grid
@@ -34,7 +35,7 @@ class BatteryParams:
     soc_min: float = 0.10
     soc_max: float = 0.90
     soc_init: float = 0.50
-    soh: float = 1.0             # state of health
+    soh: float = 1.0             # state of health, scales usable capacity
     ramp_kw_per_min: float = float("inf")  # allowed rate of power change
 
     def __post_init__(self) -> None:
@@ -133,7 +134,6 @@ class BatteryUnit:
         phys_lo = -self.max_charge_now_kw(dt_h)
         phys_hi = self.max_discharge_now_kw(dt_h)
         max_delta = self.params.ramp_kw_per_min * dt_h * 60.0
-        # Physical (SoC / rating) limits are hard and take priority over ramp.
         lo = min(max(self.power_kw - max_delta, phys_lo), phys_hi)
         hi = min(max(self.power_kw + max_delta, phys_lo), phys_hi)
         return lo, hi
@@ -177,4 +177,18 @@ class Microgrid:
     @property
     def total_capacity_kwh(self) -> float:
         return sum(u.params.usable_capacity_kwh for u in self.units)
+
+    def power_limits_kw(self) -> tuple[float, float]:
+        """Aggregate feasible (p_min, p_max) of the whole BESS for the next step."""
+        lims = [u.power_limits_kw(self.dt_h) for u in self.units]
+        return sum(l[0] for l in lims), sum(l[1] for l in lims)
+
+    @property
+    def mean_soc(self) -> float:
+        """Capacity-weighted mean SoC of the available units."""
+        units = [u for u in self.units if u.available]
+        cap = sum(u.params.usable_capacity_kwh for u in units)
+        if cap == 0:
+            return 0.0
+        return sum(u.stored_energy_kwh for u in units) / cap
     
